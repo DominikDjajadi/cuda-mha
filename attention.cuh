@@ -10,3 +10,8 @@ void attention_forward(
     const float* Q, const float* K, const float* V, 
     float* output, int N, int K_dim
 );
+
+void batched_attention_forward(
+    const float* Q, const float* K, const float* V, 
+    float* output, int N, int K_dim, int H
+);

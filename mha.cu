@@ -88,13 +88,8 @@ void MHA_forward(
     // Compute attention for each head
     float* output_packed;
     cudaMalloc(&output_packed, H * N * d_h * sizeof(float));
-    for (int h = 0; h < H; ++h) {
-        float* Q_h = Q_packed + h * N * d_h;
-        float* K_h = K_packed + h * N * d_h;
-        float* V_h = V_packed + h * N * d_h;
-        float* output_h = output_packed + h * N * d_h;
-        attention_forward(Q_h, K_h, V_h, output_h, N, d_h);
-    }
+    
+    batched_attention_forward(Q_packed, K_packed, V_packed, output_packed, N, d_h, H);
 
     // Unpack the output
     float* output_unpacked;

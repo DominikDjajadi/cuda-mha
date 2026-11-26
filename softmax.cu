@@ -69,3 +69,42 @@ __global__ void softmax_kernel(const float* A, float* B, int N) {
         }
     }
 }
+
+__global__ void batched_softmax_kernel(const float* A, float* B, int N, int H) {
+    int warp = threadIdx.x / 32;
+    int lane = threadIdx.x % 32;
+
+    int numWarpsPerBlock = blockDim.x / 32;
+    int row = blockIdx.x * numWarpsPerBlock + warp;
+
+    if (row < N * H) {
+        float max_val = -INFINITY;
+        for (int col = lane; col < N; col += 32) {
+            max_val = fmaxf(max_val, A[row * N + col]);
+        }
+
+        // Tree-style reduction within each warp (essentially each row)
+        for (int offset = 16; offset > 0; offset /= 2) {
+            float other = __shfl_down_sync(0xffffffff, max_val, offset);
+            if (other > max_val) {
+                max_val = other;
+            }
+        }
+
+        float row_max = __shfl_sync(0xffffffff, max_val, 0);
+
+        float local_sum_exp = 0.0f;
+        for (int col = lane; col < N; col += 32) {
+            local_sum_exp += expf(A[row * N + col] - row_max);
+        }
+
+        for (int offset = 16; offset > 0; offset /= 2) {
+            local_sum_exp += __shfl_down_sync(0xffffffff, local_sum_exp, offset);
+        }
+        float sum_exp = __shfl_sync(0xffffffff, local_sum_exp, 0);
+
+        for (int col = lane; col < N; col += 32) {
+            B[row * N + col] = expf(A[row * N + col] - row_max) / sum_exp;
+        }
+    }
+}
