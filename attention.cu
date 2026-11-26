@@ -1,0 +1,49 @@
+#include "matmul.cuh"
+#include "softmax.cuh"
+#include <cstdio>
+#include <cuda_runtime.h>
+#include <cstdlib>
+#include <cuda.h>
+#include <cmath>
+
+#define NUM_THREADS 256
+
+__global__ void scale_kernel(float* A, float scale, int N) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < N) {
+        A[idx] *= scale;
+    }
+}
+
+void attention_forward(const float* Q, const float* K, const float* V, float* output, int N, int K_dim) {
+    // Step 1: Compute QK^T
+    float* QK;
+    cudaMalloc(&QK, N * N * sizeof(float));
+    dim3 blockSize(16, 16);
+    dim3 scoreGrid((N + blockSize.x - 1) / blockSize.x, (N + blockSize.y - 1) / blockSize.y);
+    dim3 outGrid((K_dim + blockSize.x - 1) / blockSize.x, (N + blockSize.y - 1) / blockSize.y);
+    matmul_transpose_kernel<<<scoreGrid, blockSize>>>(Q, K, QK, N, K_dim, N);
+
+    // Step 2: Scale by sqrt(M)
+    float scale = 1.0f / sqrtf(static_cast<float>(K_dim));
+    int numElements = N * N;
+    int numBlocks = (numElements + NUM_THREADS - 1) / NUM_THREADS;
+    scale_kernel<<<numBlocks, NUM_THREADS>>>(QK, scale, numElements);
+
+    // Step 3: Apply softmax
+    float* softmax_output;
+    cudaMalloc(&softmax_output, N * N * sizeof(float));
+    int threadsPerBlock = 256;
+    int warpsPerBlock = threadsPerBlock / 32;
+    int blocks = (N + warpsPerBlock - 1) / warpsPerBlock;
+
+    softmax_kernel<<<blocks, threadsPerBlock>>>(
+        QK, softmax_output, N
+    );
+    // Step 4: Compute softmax(QK^T)V
+    matmul_kernel<<<outGrid, blockSize>>>(softmax_output, V, output, N, N, K_dim);
+
+    // Free temporary memory
+    cudaFree(QK);
+    cudaFree(softmax_output);
+}
