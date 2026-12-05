@@ -70,7 +70,7 @@ __global__ void softmax_kernel(const float* A, float* B, int N) {
     }
 }
 
-__global__ void batched_softmax_kernel(const float* A, float* B, int N, int H) {
+__global__ void batched_softmax_kernel(const float* A, float* B, int N, int H, float scalar) {
     int warp = threadIdx.x / 32;
     int lane = threadIdx.x % 32;
 
@@ -78,6 +78,7 @@ __global__ void batched_softmax_kernel(const float* A, float* B, int N, int H) {
     int row = blockIdx.x * numWarpsPerBlock + warp;
 
     if (row < N * H) {
+        //note that max(ax) = a max(x) for a > 0, so we can scale the max value by the scalar afterwards
         float max_val = -INFINITY;
         for (int col = lane; col < N; col += 32) {
             max_val = fmaxf(max_val, A[row * N + col]);
@@ -95,7 +96,7 @@ __global__ void batched_softmax_kernel(const float* A, float* B, int N, int H) {
 
         float local_sum_exp = 0.0f;
         for (int col = lane; col < N; col += 32) {
-            local_sum_exp += expf(A[row * N + col] - row_max);
+            local_sum_exp += expf(scalar * (A[row * N + col] - row_max));
         }
 
         for (int offset = 16; offset > 0; offset /= 2) {
@@ -104,7 +105,7 @@ __global__ void batched_softmax_kernel(const float* A, float* B, int N, int H) {
         float sum_exp = __shfl_sync(0xffffffff, local_sum_exp, 0);
 
         for (int col = lane; col < N; col += 32) {
-            B[row * N + col] = expf(A[row * N + col] - row_max) / sum_exp;
+            B[row * N + col] = expf(scalar * (A[row * N + col] - row_max)) / sum_exp;
         }
     }
 }

@@ -53,21 +53,22 @@ void MHA_forward(
     cudaMalloc(&K, N * D * sizeof(float));
     cudaMalloc(&V, N * D * sizeof(float));
 
-    dim3 blockSize(16, 16);
+    dim3 blockSize(GEMM_TILE_OUT, GEMM_TILE_OUT);
 
     dim3 gridSize(
         (D + blockSize.x - 1) / blockSize.x,
-        (N + blockSize.y - 1) / blockSize.y
+        (N + blockSize.y - 1) / blockSize.y,
+        1
     );
 
     // Compute Q = X * WQ
-    matmul_kernel<<<gridSize, blockSize>>>(X, WQ, Q, N, D, D);
+    tiled_batched_matmul_kernel<false, GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K><<<gridSize, blockSize>>>(X, WQ, Q, N, D, D);
 
     // Compute K = X * WK
-    matmul_kernel<<<gridSize, blockSize>>>(X, WK, K, N, D, D);
+    tiled_batched_matmul_kernel<false, GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K><<<gridSize, blockSize>>>(X, WK, K, N, D, D);
 
     // Compute V = X * WV
-    matmul_kernel<<<gridSize, blockSize>>>(X, WV, V, N, D, D);
+    tiled_batched_matmul_kernel<false, GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K><<<gridSize, blockSize>>>(X, WV, V, N, D, D);
 
     int d_h = D / H; // Dimension of each head
 
@@ -89,7 +90,22 @@ void MHA_forward(
     float* output_packed;
     cudaMalloc(&output_packed, H * N * d_h * sizeof(float));
     
-    batched_attention_forward(Q_packed, K_packed, V_packed, output_packed, N, d_h, H);
+    #ifdef BATCHED_HEADS
+        batched_attention_forward(
+            Q_packed, K_packed, V_packed,
+            output_packed, N, d_h, H
+        );
+    #else
+        for (int h = 0; h < H; ++h) {
+            attention_forward(
+                Q_packed + h * N * d_h,
+                K_packed + h * N * d_h,
+                V_packed + h * N * d_h,
+                output_packed + h * N * d_h,
+                N, d_h
+            );
+        }
+    #endif
 
     // Unpack the output
     float* output_unpacked;
@@ -97,7 +113,7 @@ void MHA_forward(
     unpack<<<numBlocks, blockSize.x>>>(output_packed, output_unpacked, N, D, H);
 
     // Compute final output = output_unpacked * WO
-    matmul_kernel<<<gridSize, blockSize>>>(output_unpacked, WO, output, N, D, D);
+    tiled_batched_matmul_kernel<false, GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K><<<gridSize, blockSize>>>(output_unpacked, WO, output, N, D, D);
 
     // Free allocated memory
     cudaFree(Q);

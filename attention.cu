@@ -19,7 +19,7 @@ void attention_forward(const float* Q, const float* K, const float* V, float* ou
     // Step 1: Compute QK^T
     float* QK;
     cudaMalloc(&QK, N * N * sizeof(float));
-    dim3 blockSize(16, 16);
+    dim3 blockSize(GEMM_TILE_OUT, GEMM_TILE_OUT);
     dim3 scoreGrid((N + blockSize.x - 1) / blockSize.x, (N + blockSize.y - 1) / blockSize.y);
     dim3 outGrid((K_dim + blockSize.x - 1) / blockSize.x, (N + blockSize.y - 1) / blockSize.y);
     matmul_transpose_kernel<<<scoreGrid, blockSize>>>(Q, K, QK, N, K_dim, N);
@@ -50,31 +50,31 @@ void attention_forward(const float* Q, const float* K, const float* V, float* ou
 
 //Makes use of the batched matmul and softmax kernels to compute attention for multiple heads in parallel
 void batched_attention_forward(
-    const float* Q, const float* K, const float* V, 
+    const float* Q, const float* K, const float* V,
     float* output, int N, int K_dim, int H
 ) {
     // Step 1: Compute QK^T
     float* QK;
     cudaMalloc(&QK, H * N * N * sizeof(float));
-    dim3 blockSize(16, 16);
+    dim3 blockSize(GEMM_TILE_OUT, GEMM_TILE_OUT);
     dim3 scoreGrid(
-        (N + blockSize.x - 1) / blockSize.x, 
+        (N + blockSize.x - 1) / blockSize.x,
         (N + blockSize.y - 1) / blockSize.y,
         H
     );
 
     dim3 outGrid(
-        (K_dim + blockSize.x - 1) / blockSize.x, 
+        (K_dim + blockSize.x - 1) / blockSize.x,
         (N + blockSize.y - 1) / blockSize.y,
         H
     );
-    batched_matmul_transpose_kernel<<<scoreGrid, blockSize>>>(Q, K, QK, N, K_dim, N);
+    tiled_batched_matmul_kernel<true, GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K><<<scoreGrid, blockSize>>>(Q, K, QK, N, K_dim, N);
 
     // Step 2: Scale by sqrt(M)
     float scale = 1.0f / sqrtf(static_cast<float>(K_dim));
-    int numElements = H * N * N;
-    int numBlocks = (numElements + NUM_THREADS - 1) / NUM_THREADS;
-    scale_kernel<<<numBlocks, NUM_THREADS>>>(QK, scale, numElements);
+    // int numElements = H * N * N;
+    // int numBlocks = (numElements + NUM_THREADS - 1) / NUM_THREADS;
+    // scale_kernel<<<numBlocks, NUM_THREADS>>>(QK, scale, numElements);
 
     // Step 3: Apply softmax
     float* softmax_output;
@@ -84,10 +84,10 @@ void batched_attention_forward(
     int blocks = (H * N + warpsPerBlock - 1) / warpsPerBlock;
 
     batched_softmax_kernel<<<blocks, threadsPerBlock>>>(
-        QK, softmax_output, N, H
+        QK, softmax_output, N, H, scale
     );
     // Step 4: Compute softmax(QK^T)V
-    batched_matmul_kernel<<<outGrid, blockSize>>>(softmax_output, V, output, N, N, K_dim);
+    tiled_batched_matmul_kernel<false, GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K><<<outGrid, blockSize>>>(softmax_output, V, output, N, N, K_dim);
 
     // Free temporary memory
     cudaFree(QK);

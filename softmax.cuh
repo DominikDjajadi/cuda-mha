@@ -13,5 +13,5 @@ __global__ void softmax_kernel(
 );
 
 __global__ void batched_softmax_kernel(
-    const float* A, float* B, int N, int H
+    const float* A, float* B, int N, int H, float scalar
 );

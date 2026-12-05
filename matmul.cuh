@@ -4,6 +4,14 @@
 #include <cuda.h>
 #include <cmath>
 
+#ifndef GEMM_TILE_K
+#define GEMM_TILE_K 16
+#endif
+
+#ifndef GEMM_TILE_OUT
+#define GEMM_TILE_OUT 16
+#endif
+
 __global__ void matmul_kernel(
     const float* A, const float* B, float* C,
     int N, int M, int K
@@ -25,5 +33,18 @@ __global__ void batched_matmul_kernel(
 
 __global__ void batched_matmul_transpose_kernel(
     const float* A, const float* B, float* C,
+    int N, int M, int K
+);
+
+template <
+    bool TRANSPOSE_B,
+    int TILE_M,
+    int TILE_N,
+    int TILE_K
+>
+__global__ void tiled_batched_matmul_kernel(
+    const float* A,
+    const float* B,
+    float* C,
     int N, int M, int K
 );
