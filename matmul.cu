@@ -110,8 +110,8 @@ __global__ void tiled_batched_matmul_kernel(
     __shared__ float tileB[TILE_K][TILE_N];
 
     int batch = blockIdx.z;
-    int row = blockIdx.y * blockDim.y + threadIdx.y;
-    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * TILE_M + threadIdx.y;
+    int col = blockIdx.x * TILE_N + threadIdx.x;
 
     int blockX = TILE_N / R_N; //Equivalent blockDim.x
     int blockY = TILE_M / R_M; //Equivalent blockDim.y
@@ -123,50 +123,73 @@ __global__ void tiled_batched_matmul_kernel(
 
     for (int t = 0; t < (reducDim + TILE_K - 1) / TILE_K; ++t) {
 
-        for (int reduc = 0; reduc < numReducsX; ++reduc) {
-            int k_loc = reduc * blockX + threadIdx.x;
-            int aCol = t * TILE_K + k_loc;
-            if (k_loc >= TILE_K) {
-                continue;
-            }
-            if (row < numRows && aCol < reducDim) {
-                tileA[threadIdx.y][k_loc] = A[batch * numRows * reducDim + row * reducDim + aCol];
-            } else {
-                tileA[threadIdx.y][k_loc] = 0.0f;
+        //Cooperatively load A
+        for (int r = 0; r < R_M; ++r) {
+            for (int reduc = 0; reduc < numReducsX; ++reduc) {
+                int k_loc = reduc * blockX + threadIdx.x;
+                int r_loc = r * blockY + threadIdx.y;
+                int aRow = row + blockY * r;
+                int aCol = t * TILE_K + k_loc;
+                if (k_loc >= TILE_K) {
+                    continue;
+                }
+                if (r_loc >= TILE_M) {
+                    continue;
+                }
+                if (aRow < numRows && aCol < reducDim) {
+                    tileA[r_loc][k_loc] = A[batch * numRows * reducDim + aRow * reducDim + aCol];
+                } else {
+                    tileA[r_loc][k_loc] = 0.0f;
+                }
             }
         }
 
+        //Cooperatively load B
         if constexpr (TRANSPOSE_B) {
-            for (int reduc = 0; reduc < numReducsX; ++reduc) {
-                int k_loc = reduc * blockX + threadIdx.x;
-                int bRow = blockIdx.x * TILE_N + threadIdx.y;
-                int bCol = t * TILE_K + k_loc;
+            //B^T loading
+            for (int c = 0; c < (TILE_N + blockY - 1) / blockY; ++c) {
+                for (int reduc = 0; reduc < numReducsX; ++reduc) {
+                    int k_loc = reduc * blockX + threadIdx.x;
+                    int n_loc = c * blockY + threadIdx.y;
+                    int bRow = blockIdx.x * TILE_N + n_loc;
+                    int bCol = t * TILE_K + k_loc;
 
-                if (k_loc >= TILE_K) {
-                    continue;
-                }
+                    if (k_loc >= TILE_K) {
+                        continue;
+                    }
+                    if (n_loc >= TILE_N) {
+                        continue;
+                    }
 
-                if (bRow < numCols && bCol < reducDim) {
-                    tileB[k_loc][threadIdx.y] =
-                        B[batch * numCols * reducDim + bRow * reducDim + bCol];
-                } else {
-                    tileB[k_loc][threadIdx.y] = 0.0f;
+                    if (bRow < numCols && bCol < reducDim) {
+                        tileB[k_loc][n_loc] =
+                            B[batch * numCols * reducDim + bRow * reducDim + bCol];
+                    } else {
+                        tileB[k_loc][n_loc] = 0.0f;
+                    }
                 }
             }
         } else {
+            //B loading
             for (int reduc = 0; reduc < numReducsY; ++reduc) {
-                int k_loc = reduc * blockY + threadIdx.y;
-                int bRow = t * TILE_K + k_loc;
-                int bCol = col;
+                for (int c = 0; c < R_N; ++c) {
+                    int k_loc = reduc * blockY + threadIdx.y;
+                    int n_loc = c * blockX + threadIdx.x;
+                    int bRow = t * TILE_K + k_loc;
+                    int bCol = col + blockX * c;
 
-                if (k_loc >= TILE_K) {
-                    continue;
-                }
+                    if (k_loc >= TILE_K) {
+                        continue;
+                    }
+                    if (n_loc >= TILE_N) {
+                        continue;
+                    }
 
-                if (bRow < reducDim && bCol < numCols) {
-                    tileB[k_loc][threadIdx.x] = B[batch * reducDim * numCols + bRow * numCols + bCol];
-                } else {
-                    tileB[k_loc][threadIdx.x] = 0.0f;
+                    if (bRow < reducDim && bCol < numCols) {
+                        tileB[k_loc][n_loc] = B[batch * reducDim * numCols + bRow * numCols + bCol];
+                    } else {
+                        tileB[k_loc][n_loc] = 0.0f;
+                    }
                 }
             }
         }
@@ -174,15 +197,45 @@ __global__ void tiled_batched_matmul_kernel(
         __syncthreads();
 
         for (int i = 0; i < TILE_K; ++i) {
-            sum[0][0] += tileA[threadIdx.y][i] * tileB[i][threadIdx.x];
+            float aReg[R_M] = {0.0f};
+            float bReg[R_N] = {0.0f};
+
+            #pragma unroll
+            for (int r = 0; r < R_M; ++r) {
+                if (row + r * blockY < numRows) {
+                    aReg[r] = tileA[threadIdx.y + r * blockY][i];
+                }
+            }
+
+            #pragma unroll
+            for (int r = 0; r < R_N; ++r) {
+                if (col + r * blockX < numCols) {
+                    bReg[r] = tileB[i][threadIdx.x + r * blockX];
+                }
+            }
+
+            #pragma unroll
+            for (int i = 0; i < R_M; ++i) {
+                #pragma unroll
+                for (int j = 0; j < R_N; ++j) {
+                    sum[j][i] += aReg[i] * bReg[j];
+                }
+            }
         }
 
         __syncthreads();
     }
 
-    if (row < numRows && col < numCols) {
-        C[batch * numRows * numCols
-        + row * numCols + col] = sum[0][0];
+    #pragma unroll
+    for (int i = 0; i < R_M; ++i) {
+        int outRow = row + i * blockY;
+        #pragma unroll
+        for (int j = 0; j < R_N; ++j) {
+            int outCol = col + j * blockX;
+            if (row + i * blockY < numRows && col + j * blockX < numCols) {
+                C[batch * numRows * numCols + outRow * numCols + outCol] = sum[j][i];
+            }
+        }
     }
 }    
 
@@ -207,5 +260,13 @@ template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16>(
 );
 
 template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16, 2, 2>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16, 2, 2>(
     const float*, const float*, float*, int, int, int
 );

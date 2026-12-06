@@ -10,7 +10,15 @@
 #endif
 
 #ifndef GEMM_TILE_OUT
-#define GEMM_TILE_OUT 16
+#define GEMM_TILE_OUT 32
+#endif
+
+#ifndef GEMM_R_N
+#define GEMM_R_N 2
+#endif
+
+#ifndef GEMM_R_M
+#define GEMM_R_M 2
 #endif
 
 __global__ void matmul_kernel(

@@ -56,19 +56,24 @@ void batched_attention_forward(
     // Step 1: Compute QK^T
     float* QK;
     cudaMalloc(&QK, H * N * N * sizeof(float));
-    dim3 blockSize(GEMM_TILE_OUT, GEMM_TILE_OUT);
+    dim3 blockSize((GEMM_TILE_OUT + GEMM_R_N - 1) / GEMM_R_N, (GEMM_TILE_OUT + GEMM_R_M - 1) / GEMM_R_M);
     dim3 scoreGrid(
-        (N + blockSize.x - 1) / blockSize.x,
-        (N + blockSize.y - 1) / blockSize.y,
+        (N + GEMM_TILE_OUT - 1) / GEMM_TILE_OUT,
+        (N + GEMM_TILE_OUT - 1) / GEMM_TILE_OUT,
         H
     );
 
     dim3 outGrid(
-        (K_dim + blockSize.x - 1) / blockSize.x,
-        (N + blockSize.y - 1) / blockSize.y,
+        (K_dim + GEMM_TILE_OUT - 1) / GEMM_TILE_OUT,
+        (N + GEMM_TILE_OUT - 1) / GEMM_TILE_OUT,
         H
     );
-    tiled_batched_matmul_kernel<true, GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K><<<scoreGrid, blockSize>>>(Q, K, QK, N, K_dim, N);
+    tiled_batched_matmul_kernel<true, 
+        GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K,
+        GEMM_R_N, GEMM_R_M
+    ><<<scoreGrid, blockSize>>>(
+        Q, K, QK, N, K_dim, N
+    );
 
     // Step 2: Scale by sqrt(M)
     float scale = 1.0f / sqrtf(static_cast<float>(K_dim));
@@ -87,7 +92,13 @@ void batched_attention_forward(
         QK, softmax_output, N, H, scale
     );
     // Step 4: Compute softmax(QK^T)V
-    tiled_batched_matmul_kernel<false, GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K><<<outGrid, blockSize>>>(softmax_output, V, output, N, N, K_dim);
+    tiled_batched_matmul_kernel<
+        false, 
+        GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K,
+        GEMM_R_N, GEMM_R_M
+    ><<<outGrid, blockSize>>>(
+        softmax_output, V, output, N, N, K_dim
+    );
 
     // Free temporary memory
     cudaFree(QK);
