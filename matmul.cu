@@ -2,6 +2,7 @@
 #include <cuda_runtime.h>
 #include <cstdlib>
 #include <cuda.h>
+#include "matmul.cuh"
 
 /*
 Matrix multiplication kernel
@@ -87,15 +88,23 @@ Templating, where:
 
 TRANSPOSE_B means whether we calculate AB or AB^T
 
+Note: For OUR PROGRAM's sake, we assume that blockDim.x = TILE_N / R_N, where
+R_N is the register tile dimension (To be implemented).
+This allows us to simplify (TILE_K + blockDim.x - 1) into a compile-time constant. Yes this took me 3 hours to figure out.
+
+Also note: A is M * K, B is K * N, C is M * N
+Therefore, M is numRows, K is reducDim, N is numCols
 */
 template <
     bool TRANSPOSE_B,
     int TILE_M,
     int TILE_N,
-    int TILE_K
+    int TILE_K,
+    int R_N,
+    int R_M
 >
 __global__ void tiled_batched_matmul_kernel(
-    const float* A, const float* B, float* C, int N, int M, int K
+    const float* A, const float* B, float* C, int numRows, int reducDim, int numCols
 ) {
     __shared__ float tileA[TILE_M][TILE_K];
     __shared__ float tileB[TILE_K][TILE_N];
@@ -104,20 +113,24 @@ __global__ void tiled_batched_matmul_kernel(
     int row = blockIdx.y * blockDim.y + threadIdx.y;
     int col = blockIdx.x * blockDim.x + threadIdx.x;
 
-    float sum = 0.0f;
-    int numReducsX = (TILE_K + blockDim.x - 1) / blockDim.x;
-    int numReducsY = (TILE_K + blockDim.y - 1) / blockDim.y;
+    int blockX = TILE_N / R_N; //Equivalent blockDim.x
+    int blockY = TILE_M / R_M; //Equivalent blockDim.y
 
-    for (int t = 0; t < (M + TILE_K - 1) / TILE_K; ++t) {
+    float sum[R_N][R_M] = {0.0f};
+    // Calculate the number of reductions needed in each dimension
+    int numReducsX = (TILE_K + blockX - 1) / blockX;
+    int numReducsY = (TILE_K + blockY - 1) / blockY;
+
+    for (int t = 0; t < (reducDim + TILE_K - 1) / TILE_K; ++t) {
 
         for (int reduc = 0; reduc < numReducsX; ++reduc) {
-            int k_loc = reduc * blockDim.x + threadIdx.x;
+            int k_loc = reduc * blockX + threadIdx.x;
             int aCol = t * TILE_K + k_loc;
             if (k_loc >= TILE_K) {
                 continue;
             }
-            if (row < N && aCol < M) {
-                tileA[threadIdx.y][k_loc] = A[batch * N * M + row * M + aCol];
+            if (row < numRows && aCol < reducDim) {
+                tileA[threadIdx.y][k_loc] = A[batch * numRows * reducDim + row * reducDim + aCol];
             } else {
                 tileA[threadIdx.y][k_loc] = 0.0f;
             }
@@ -125,7 +138,7 @@ __global__ void tiled_batched_matmul_kernel(
 
         if constexpr (TRANSPOSE_B) {
             for (int reduc = 0; reduc < numReducsX; ++reduc) {
-                int k_loc = reduc * blockDim.x + threadIdx.x;
+                int k_loc = reduc * blockX + threadIdx.x;
                 int bRow = blockIdx.x * TILE_N + threadIdx.y;
                 int bCol = t * TILE_K + k_loc;
 
@@ -133,16 +146,16 @@ __global__ void tiled_batched_matmul_kernel(
                     continue;
                 }
 
-                if (bRow < K && bCol < M) {
+                if (bRow < numCols && bCol < reducDim) {
                     tileB[k_loc][threadIdx.y] =
-                        B[batch * K * M + bRow * M + bCol];
+                        B[batch * numCols * reducDim + bRow * reducDim + bCol];
                 } else {
                     tileB[k_loc][threadIdx.y] = 0.0f;
                 }
             }
         } else {
             for (int reduc = 0; reduc < numReducsY; ++reduc) {
-                int k_loc = reduc * blockDim.y + threadIdx.y;
+                int k_loc = reduc * blockY + threadIdx.y;
                 int bRow = t * TILE_K + k_loc;
                 int bCol = col;
 
@@ -150,8 +163,8 @@ __global__ void tiled_batched_matmul_kernel(
                     continue;
                 }
 
-                if (bRow < M && bCol < K) {
-                    tileB[k_loc][threadIdx.x] = B[batch * M * K + bRow * K + bCol];
+                if (bRow < reducDim && bCol < numCols) {
+                    tileB[k_loc][threadIdx.x] = B[batch * reducDim * numCols + bRow * numCols + bCol];
                 } else {
                     tileB[k_loc][threadIdx.x] = 0.0f;
                 }
@@ -161,14 +174,15 @@ __global__ void tiled_batched_matmul_kernel(
         __syncthreads();
 
         for (int i = 0; i < TILE_K; ++i) {
-            sum += tileA[threadIdx.y][i] * tileB[i][threadIdx.x];
+            sum[0][0] += tileA[threadIdx.y][i] * tileB[i][threadIdx.x];
         }
 
         __syncthreads();
     }
 
-    if (row < N && col < K) {
-        C[batch * N * K + row * K + col] = sum;
+    if (row < numRows && col < numCols) {
+        C[batch * numRows * numCols
+        + row * numCols + col] = sum[0][0];
     }
 }    
 

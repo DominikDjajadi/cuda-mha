@@ -1,3 +1,4 @@
+#pragma once
 #include <cstdio>
 #include <cuda_runtime.h>
 #include <cstdlib>
@@ -40,7 +41,9 @@ template <
     bool TRANSPOSE_B,
     int TILE_M,
     int TILE_N,
-    int TILE_K
+    int TILE_K,
+    int R_N = 1,
+    int R_M = 1
 >
 __global__ void tiled_batched_matmul_kernel(
     const float* A,
