@@ -9,8 +9,12 @@
 #define GEMM_TILE_K 16
 #endif
 
-#ifndef GEMM_TILE_OUT
-#define GEMM_TILE_OUT 32
+#ifndef GEMM_TILE_M
+#define GEMM_TILE_M 32
+#endif
+
+#ifndef GEMM_TILE_N
+#define GEMM_TILE_N 32
 #endif
 
 #ifndef GEMM_R_N
@@ -19,6 +23,14 @@
 
 #ifndef GEMM_R_M
 #define GEMM_R_M 2
+#endif
+
+#ifndef GEMM_PAD_A
+#define GEMM_PAD_A 0
+#endif
+
+#ifndef GEMM_PAD_B
+#define GEMM_PAD_B 0
 #endif
 
 __global__ void matmul_kernel(

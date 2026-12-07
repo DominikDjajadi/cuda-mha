@@ -106,8 +106,8 @@ template <
 __global__ void tiled_batched_matmul_kernel(
     const float* A, const float* B, float* C, int numRows, int reducDim, int numCols
 ) {
-    __shared__ float tileA[TILE_M][TILE_K];
-    __shared__ float tileB[TILE_K][TILE_N];
+    __shared__ float tileA[TILE_M][TILE_K + GEMM_PAD_A];
+    __shared__ float tileB[TILE_K][TILE_N + GEMM_PAD_B];
 
     int batch = blockIdx.z;
     int row = blockIdx.y * TILE_M + threadIdx.y;
@@ -268,5 +268,37 @@ template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16, 2, 2>(
 );
 
 template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16, 2, 2>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<false, 16, 16, 16, 2, 2>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<true, 16, 16, 16, 2, 2>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16, 4, 4>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16, 4, 4>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16, 2, 4>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16, 2, 4>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16, 4, 2>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16, 4, 2>(
     const float*, const float*, float*, int, int, int
 );
