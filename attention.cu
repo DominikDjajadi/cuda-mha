@@ -19,7 +19,7 @@ void attention_forward(const float* Q, const float* K, const float* V, float* ou
     // Step 1: Compute QK^T
     float* QK;
     cudaMalloc(&QK, N * N * sizeof(float));
-    dim3 blockSize(GEMM_TILE_OUT, GEMM_TILE_OUT);
+    dim3 blockSize(GEMM_TILE_M, GEMM_TILE_N);
     dim3 scoreGrid((N + blockSize.x - 1) / blockSize.x, (N + blockSize.y - 1) / blockSize.y);
     dim3 outGrid((K_dim + blockSize.x - 1) / blockSize.x, (N + blockSize.y - 1) / blockSize.y);
     matmul_transpose_kernel<<<scoreGrid, blockSize>>>(Q, K, QK, N, K_dim, N);
@@ -56,20 +56,20 @@ void batched_attention_forward(
     // Step 1: Compute QK^T
     float* QK;
     cudaMalloc(&QK, H * N * N * sizeof(float));
-    dim3 blockSize((GEMM_TILE_OUT + GEMM_R_N - 1) / GEMM_R_N, (GEMM_TILE_OUT + GEMM_R_M - 1) / GEMM_R_M);
+    dim3 blockSize((GEMM_TILE_N + GEMM_R_N - 1) / GEMM_R_N, (GEMM_TILE_M + GEMM_R_M - 1) / GEMM_R_M);
     dim3 scoreGrid(
-        (N + GEMM_TILE_OUT - 1) / GEMM_TILE_OUT,
-        (N + GEMM_TILE_OUT - 1) / GEMM_TILE_OUT,
+        (N + GEMM_TILE_N - 1) / GEMM_TILE_N,
+        (N + GEMM_TILE_M - 1) / GEMM_TILE_M,
         H
     );
 
     dim3 outGrid(
-        (K_dim + GEMM_TILE_OUT - 1) / GEMM_TILE_OUT,
-        (N + GEMM_TILE_OUT - 1) / GEMM_TILE_OUT,
+        (K_dim + GEMM_TILE_N - 1) / GEMM_TILE_N,
+        (N + GEMM_TILE_M - 1) / GEMM_TILE_M,
         H
     );
     tiled_batched_matmul_kernel<true, 
-        GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K,
+        GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
         GEMM_R_N, GEMM_R_M
     ><<<scoreGrid, blockSize>>>(
         Q, K, QK, N, K_dim, N
@@ -94,7 +94,7 @@ void batched_attention_forward(
     // Step 4: Compute softmax(QK^T)V
     tiled_batched_matmul_kernel<
         false, 
-        GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K,
+        GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
         GEMM_R_N, GEMM_R_M
     ><<<outGrid, blockSize>>>(
         softmax_output, V, output, N, N, K_dim

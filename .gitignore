@@ -7,3 +7,4 @@ build/
 *.npy
 *.npz
 gpu_check
+experiments/

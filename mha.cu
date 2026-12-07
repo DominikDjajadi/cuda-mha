@@ -53,18 +53,18 @@ void MHA_forward(
     cudaMalloc(&K, N * D * sizeof(float));
     cudaMalloc(&V, N * D * sizeof(float));
 
-    dim3 blockSize((GEMM_TILE_OUT + GEMM_R_N - 1) / GEMM_R_N, (GEMM_TILE_OUT + GEMM_R_M - 1) / GEMM_R_M);
+    dim3 blockSize((GEMM_TILE_N + GEMM_R_N - 1) / GEMM_R_N, (GEMM_TILE_M + GEMM_R_M - 1) / GEMM_R_M);
 
     dim3 gridSize(
-        (D + GEMM_TILE_OUT - 1) / GEMM_TILE_OUT,
-        (N + GEMM_TILE_OUT - 1) / GEMM_TILE_OUT,
+        (D + GEMM_TILE_N - 1) / GEMM_TILE_N,
+        (N + GEMM_TILE_M - 1) / GEMM_TILE_M,
         1
     );
 
     // Compute Q = X * WQ
     tiled_batched_matmul_kernel<
         false, 
-        GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K, 
+        GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K, 
         GEMM_R_N, GEMM_R_M
     ><<<gridSize, blockSize>>>(
         X, WQ, Q, N, D, D
@@ -73,7 +73,7 @@ void MHA_forward(
     // Compute K = X * WK
     tiled_batched_matmul_kernel<
         false, 
-        GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K, 
+        GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K, 
         GEMM_R_N, GEMM_R_M
     ><<<gridSize, blockSize>>>(
         X, WK, K, N, D, D
@@ -82,7 +82,7 @@ void MHA_forward(
     // Compute V = X * WV
     tiled_batched_matmul_kernel<
         false, 
-        GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K, 
+        GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K, 
         GEMM_R_N, GEMM_R_M
     ><<<gridSize, blockSize>>>(
         X, WV, V, N, D, D
@@ -133,7 +133,7 @@ void MHA_forward(
     // Compute final output = output_unpacked * WO
     tiled_batched_matmul_kernel<
         false, 
-        GEMM_TILE_OUT, GEMM_TILE_OUT, GEMM_TILE_K,
+        GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
         GEMM_R_N, GEMM_R_M
     ><<<gridSize, blockSize>>>(
         output_unpacked, WO, output, N, D, D
