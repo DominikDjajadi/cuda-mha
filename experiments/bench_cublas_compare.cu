@@ -1,11 +1,11 @@
 // Compare your CUDA MHA implementation against an FP32 cuBLAS-GEMM MHA reference.
-// Tested structurally against CUDA 11.7/cuBLAS APIs, but compile/run must occur
-// on your CUDA-enabled GHC machine.
+// Updated for the fused scaling/softmax interface. Compile and run on GHC
+// with CUDA 11.7/cuBLAS to validate against the current implementation.
 // Usage: ./experiments/bench_cublas_compare N D H [repetitions]
 // Examples: 512 256 8; 2048 512 8; 2048 512 16
 //
 // Reference: cuBLAS for ALL six matrix multiplications (four projections,
-// batched QK^T and batched PV); your existing scale_kernel and
+// batched QK^T and batched PV); your existing fused
 // batched_softmax_kernel for identical normalization; independent simple
 // pack/unpack kernels. Both pathways include temporary allocation/free
 // time. Handle creation and host/device input copies are NOT timed.
@@ -41,8 +41,7 @@
 void MHA_forward(const float* X, const float* WQ, const float* WK,
                  const float* WV, const float* WO, float* output,
                  int N, int D, int H);
-__global__ void scale_kernel(float* A, float scale, int numElements);
-__global__ void batched_softmax_kernel(const float* A, float* B, int N, int H);
+#include "../softmax.cuh"
 
 // Reference-only layout transformations (NOT replacements for your kernels).
 // From [N,D] to [H,N,D/H].
@@ -137,12 +136,10 @@ void cublas_mha_forward(cublasHandle_t handle,
         w.Qp, dh, (long long)N * dh,
         &zero, w.scores, N, (long long)N * N, H));
 
-    int elems = H * N * N;
-    scale_kernel<<<(elems + 255) / 256, 256>>>(
-        w.scores, 1.0f / sqrtf((float)dh), elems);
+    // Apply 1/sqrt(dh) inside the shared fused softmax kernel, exactly once.
     const int warps_per_block = 8;
     batched_softmax_kernel<<<(H * N + warps_per_block - 1) / warps_per_block, 256>>>(
-        w.scores, w.probs, N, H);
+        w.scores, w.probs, N, H, 1.0f / sqrtf((float)dh));
 
     // Row-major [N,N] * [N,dh] -> [N,dh], independently for H heads.
     // Column-major equivalent: out^T = V^T * probs^T.
@@ -231,7 +228,7 @@ int main(int argc, char** argv) {
     };
 
     // Correctness comparison (not timed). Same input buffers and same
-    // scale/softmax kernels; matrix multiplies use different algorithms.
+    // fused scale/softmax kernel; matrix multiplies use different algorithms.
     custom();
     blas();
     CUDA_CHECK(cudaDeviceSynchronize());
@@ -274,8 +271,10 @@ int main(int argc, char** argv) {
            c.min_ms, c.med_ms, c.max_ms);
     printf("cuBLAS GEMM MHA: min %.4f ms | median %.4f ms | max %.4f ms\n",
            g.min_ms, g.med_ms, g.max_ms);
-    printf("Speedup (your median / cuBLAS median): %.3fx\n", c.med_ms/g.med_ms);
+    printf("cuBLAS speedup over custom (custom / cuBLAS): %.3fx\n", c.med_ms/g.med_ms);
+    printf("Custom speedup over cuBLAS (cuBLAS / custom): %.3fx\n", g.med_ms/c.med_ms);
     printf("Note: includes each implementation's allocations/frees; excludes HtoD/D2H and cuBLAS handle creation.\n");
+    printf("      Reference uses independent pack/unpack kernels with 256 threads/block.\n");
     printf("      This is NOT an optimized fused-attention/FlashAttention benchmark.\n");
 
     CUBLAS_CHECK(cublasDestroy(handle));

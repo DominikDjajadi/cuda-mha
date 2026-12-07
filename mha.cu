@@ -58,14 +58,21 @@ void MHA_forward(
     dim3 gridSize(
         (D + GEMM_TILE_N - 1) / GEMM_TILE_N,
         (N + GEMM_TILE_M - 1) / GEMM_TILE_M,
-        1
+        GEMM_SPLIT_K * 1 // For batched matmul, we can use the third dimension for batching. Here, we have only one batch, so it's 1.
     );
+    
+    if constexpr(GEMM_SPLIT_K > 1) {
+        // If we are splitting K, we need to zero out the output before accumulation
+        cudaMemset(Q, 0, N * D * sizeof(float));
+        cudaMemset(K, 0, N * D * sizeof(float));
+        cudaMemset(V, 0, N * D * sizeof(float));
+    }
 
     // Compute Q = X * WQ
     tiled_batched_matmul_kernel<
         false, 
         GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K, 
-        GEMM_R_N, GEMM_R_M
+        GEMM_R_N, GEMM_R_M, GEMM_SPLIT_K
     ><<<gridSize, blockSize>>>(
         X, WQ, Q, N, D, D
     );
@@ -74,7 +81,7 @@ void MHA_forward(
     tiled_batched_matmul_kernel<
         false, 
         GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K, 
-        GEMM_R_N, GEMM_R_M
+        GEMM_R_N, GEMM_R_M, GEMM_SPLIT_K
     ><<<gridSize, blockSize>>>(
         X, WK, K, N, D, D
     );
@@ -83,7 +90,7 @@ void MHA_forward(
     tiled_batched_matmul_kernel<
         false, 
         GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K, 
-        GEMM_R_N, GEMM_R_M
+        GEMM_R_N, GEMM_R_M, GEMM_SPLIT_K
     ><<<gridSize, blockSize>>>(
         X, WV, V, N, D, D
     );
@@ -99,10 +106,12 @@ void MHA_forward(
     cudaMalloc(&V_packed, H * N * d_h * sizeof(float));
 
     int numElements = N * D;
-    int numBlocks = (numElements + blockSize.x - 1) / blockSize.x;
-    pack<<<numBlocks, blockSize.x>>>(Q, Q_packed, N, D, H);
-    pack<<<numBlocks, blockSize.x>>>(K, K_packed, N, D, H);
-    pack<<<numBlocks, blockSize.x>>>(V, V_packed, N, D, H);
+    constexpr int PACK_THREADS = 256;
+    int numBlocks = (numElements + PACK_THREADS - 1) / PACK_THREADS;
+
+    pack<<<numBlocks, PACK_THREADS>>>(Q, Q_packed, N, D, H);
+    pack<<<numBlocks, PACK_THREADS>>>(K, K_packed, N, D, H);
+    pack<<<numBlocks, PACK_THREADS>>>(V, V_packed, N, D, H);
 
     // Compute attention for each head
     float* output_packed;
@@ -128,13 +137,19 @@ void MHA_forward(
     // Unpack the output
     float* output_unpacked;
     cudaMalloc(&output_unpacked, N * D * sizeof(float));
-    unpack<<<numBlocks, blockSize.x>>>(output_packed, output_unpacked, N, D, H);
+    unpack<<<numBlocks, PACK_THREADS>>>(output_packed, output_unpacked, N, D, H);
 
     // Compute final output = output_unpacked * WO
+
+    if constexpr(GEMM_SPLIT_K > 1) {
+        // If we are splitting K, we need to zero out the output before accumulation
+        cudaMemset(output, 0, N * D * sizeof(float));
+    }
+
     tiled_batched_matmul_kernel<
         false, 
         GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
-        GEMM_R_N, GEMM_R_M
+        GEMM_R_N, GEMM_R_M, GEMM_SPLIT_K
     ><<<gridSize, blockSize>>>(
         output_unpacked, WO, output, N, D, D
     );

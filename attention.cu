@@ -66,11 +66,11 @@ void batched_attention_forward(
     dim3 outGrid(
         (K_dim + GEMM_TILE_N - 1) / GEMM_TILE_N,
         (N + GEMM_TILE_M - 1) / GEMM_TILE_M,
-        H
+        H * GEMM_SPLIT_K
     );
     tiled_batched_matmul_kernel<true, 
         GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
-        GEMM_R_N, GEMM_R_M
+        GEMM_R_N, GEMM_R_M, 1 // No need for SPLIT_K here... enough blocks get launched as is
     ><<<scoreGrid, blockSize>>>(
         Q, K, QK, N, K_dim, N
     );
@@ -91,11 +91,16 @@ void batched_attention_forward(
     batched_softmax_kernel<<<blocks, threadsPerBlock>>>(
         QK, softmax_output, N, H, scale
     );
+
+
     // Step 4: Compute softmax(QK^T)V
+    if constexpr(GEMM_SPLIT_K > 1) {
+        cudaMemset(output, 0, H * N * K_dim * sizeof(float));
+    }
     tiled_batched_matmul_kernel<
         false, 
         GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
-        GEMM_R_N, GEMM_R_M
+        GEMM_R_N, GEMM_R_M, GEMM_SPLIT_K
     ><<<outGrid, blockSize>>>(
         softmax_output, V, output, N, N, K_dim
     );

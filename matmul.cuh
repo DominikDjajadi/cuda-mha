@@ -33,6 +33,10 @@
 #define GEMM_PAD_B 0
 #endif
 
+#ifndef GEMM_SPLIT_K
+#define GEMM_SPLIT_K 1
+#endif
+
 __global__ void matmul_kernel(
     const float* A, const float* B, float* C,
     int N, int M, int K
@@ -63,7 +67,8 @@ template <
     int TILE_N,
     int TILE_K,
     int R_N = 1,
-    int R_M = 1
+    int R_M = 1,
+    int SPLIT_K = 1
 >
 __global__ void tiled_batched_matmul_kernel(
     const float* A,
