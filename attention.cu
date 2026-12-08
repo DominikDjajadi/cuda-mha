@@ -101,23 +101,32 @@ void batched_attention_forward(
     // Step 1: Compute QK^T
     float* QK;
     CUDA_CHECK(cudaMalloc(&QK, static_cast<size_t>(H) * N * N * sizeof(float)));
-    dim3 blockSize((GEMM_TILE_N + GEMM_R_N - 1) / GEMM_R_N, (GEMM_TILE_M + GEMM_R_M - 1) / GEMM_R_M);
+    dim3 scoreBlockSize(
+        QK_TILE_N / QK_R_N,
+        QK_TILE_M / QK_R_M
+    );
+
     dim3 scoreGrid(
-        (N + GEMM_TILE_N - 1) / GEMM_TILE_N,
-        (N + GEMM_TILE_M - 1) / GEMM_TILE_M,
+        (N + QK_TILE_N - 1) / QK_TILE_N,
+        (N + QK_TILE_M - 1) / QK_TILE_M,
         H
     );
+
+    tiled_batched_matmul_kernel<
+        true,
+        QK_TILE_M, QK_TILE_N, QK_TILE_K,
+        QK_R_N, QK_R_M, 1,
+        QK_PAD_A, QK_PAD_B
+    ><<<scoreGrid, scoreBlockSize>>>(
+        Q, K, QK, N, K_dim, N
+    );
+
+    CUDA_CHECK(cudaGetLastError());
 
     dim3 outGrid(
         (K_dim + GEMM_TILE_N - 1) / GEMM_TILE_N,
         (N + GEMM_TILE_M - 1) / GEMM_TILE_M,
         H * GEMM_SPLIT_K
-    );
-    tiled_batched_matmul_kernel<true, 
-        GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
-        GEMM_R_N, GEMM_R_M, 1 // No need for SPLIT_K here... enough blocks get launched as is
-    ><<<scoreGrid, blockSize>>>(
-        Q, K, QK, N, K_dim, N
     );
 
     // Step 2: Scale by sqrt(M)

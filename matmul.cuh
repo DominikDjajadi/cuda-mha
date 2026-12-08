@@ -37,6 +37,34 @@
 #define GEMM_SPLIT_K 1
 #endif
 
+#ifndef QK_TILE_M
+#define QK_TILE_M 64
+#endif
+
+#ifndef QK_TILE_N
+#define QK_TILE_N 64
+#endif
+
+#ifndef QK_TILE_K
+#define QK_TILE_K 16
+#endif
+
+#ifndef QK_R_M
+#define QK_R_M 4
+#endif
+
+#ifndef QK_R_N
+#define QK_R_N 4
+#endif
+
+#ifndef QK_PAD_A
+#define QK_PAD_A GEMM_PAD_A
+#endif
+
+#ifndef QK_PAD_B
+#define QK_PAD_B GEMM_PAD_B
+#endif
+
 __global__ void matmul_kernel(
     const float* A, const float* B, float* C,
     int N, int M, int K

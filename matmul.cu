@@ -262,162 +262,68 @@ __global__ void tiled_batched_matmul_kernel(
     }
 }    
 
-template __global__ void tiled_batched_matmul_kernel<false, 16, 16, 16>(
-    const float*, const float*, float*, int, int, int
-);
+#define INSTANTIATE_GEMM(...)                               \
+    template __global__ void tiled_batched_matmul_kernel<   \
+        __VA_ARGS__                                         \
+    >(const float*, const float*, float*, int, int, int);
 
-template __global__ void tiled_batched_matmul_kernel<true, 16, 16, 16>(
-    const float*, const float*, float*, int, int, int
-);
+#define INSTANTIATE_GEMM_BOTH(...) \
+    INSTANTIATE_GEMM(false, __VA_ARGS__) \
+    INSTANTIATE_GEMM(true, __VA_ARGS__)
 
-template __global__ void tiled_batched_matmul_kernel<false, 16, 16, 32>(
-    const float*, const float*, float*, int, int, int
-);
+// Parameter order:
+// TRANSPOSE_B, TM, TN, TK, RN, RM, SK, PA, PB
 
-template __global__ void tiled_batched_matmul_kernel<true, 16, 16, 32>(
-    const float*, const float*, float*, int, int, int
-);
+// Basic tiled GEMM
+INSTANTIATE_GEMM_BOTH(16, 16, 16)
+INSTANTIATE_GEMM_BOTH(16, 16, 32)
+INSTANTIATE_GEMM_BOTH(32, 32, 16)
 
-template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16>(
-    const float*, const float*, float*, int, int, int
-);
+// Register blocking
+INSTANTIATE_GEMM_BOTH(32, 32, 16, 2, 2)
+INSTANTIATE_GEMM_BOTH(16, 16, 16, 2, 2)
+INSTANTIATE_GEMM_BOTH(32, 32, 16, 4, 4)
+INSTANTIATE_GEMM_BOTH(32, 32, 16, 2, 4)
+INSTANTIATE_GEMM_BOTH(32, 32, 16, 4, 2)
 
-template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16>(
-    const float*, const float*, float*, int, int, int
-);
+// Output tile dimensions
+INSTANTIATE_GEMM_BOTH(64, 32, 16, 4, 4)
+INSTANTIATE_GEMM_BOTH(32, 64, 16, 4, 4)
 
-template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16, 2, 2>(
-    const float*, const float*, float*, int, int, int
-);
+// Reduction tile dimensions
+INSTANTIATE_GEMM_BOTH(64, 64,  8, 4, 4)
+INSTANTIATE_GEMM_BOTH(64, 64, 16, 4, 4)
+INSTANTIATE_GEMM_BOTH(64, 64, 32, 4, 4)
+INSTANTIATE_GEMM_BOTH(64, 64, 64, 4, 4)
 
-template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16, 2, 2>(
-    const float*, const float*, float*, int, int, int
-);
+// Split-K
+INSTANTIATE_GEMM_BOTH(64, 64, 16, 4, 4, 2)
+INSTANTIATE_GEMM_BOTH(64, 64, 16, 4, 4, 4)
+INSTANTIATE_GEMM_BOTH(64, 64, 16, 4, 4, 8)
 
-template __global__ void tiled_batched_matmul_kernel<false, 16, 16, 16, 2, 2>(
-    const float*, const float*, float*, int, int, int
-);
+// Adaptive PV configurations
+INSTANTIATE_GEMM(false, 64,  4, 16, 1, 4, GEMM_SPLIT_K, 1, 0)
+INSTANTIATE_GEMM(false, 64,  8, 16, 1, 4, GEMM_SPLIT_K, 1, 0)
+INSTANTIATE_GEMM(false, 64, 16, 16, 1, 4, GEMM_SPLIT_K, 0, 0)
+INSTANTIATE_GEMM(false, 64, 32, 16, 2, 4, GEMM_SPLIT_K, 0, 2)
 
-template __global__ void tiled_batched_matmul_kernel<true, 16, 16, 16, 2, 2>(
-    const float*, const float*, float*, int, int, int
-);
+// QK register blocking experiments
 
-template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
+// RM=4, RN=4
+INSTANTIATE_GEMM(true, 64, 64, 32, 4, 4, 1, 16, 2)
 
-template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
+// RM=4, RN=8
+INSTANTIATE_GEMM(true, 64, 64, 16, 8, 4, 1, 8, 4)
+INSTANTIATE_GEMM(true, 64, 64, 32, 8, 4, 1, 8, 4)
 
-template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16, 2, 4>(
-    const float*, const float*, float*, int, int, int
-);
+// RM=8, RN=4
+INSTANTIATE_GEMM(true, 64, 64, 16, 4, 8, 1, 0, 2)
+INSTANTIATE_GEMM(true, 64, 64, 32, 4, 8, 1, 16, 2)
 
-template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16, 2, 4>(
-    const float*, const float*, float*, int, int, int
-);
+// RM=8, RN=8
+INSTANTIATE_GEMM(true, 64, 64, 16, 8, 8, 1, 8, 4)
+INSTANTIATE_GEMM(true, 64, 64, 32, 8, 8, 1, 8, 4)
 
-template __global__ void tiled_batched_matmul_kernel<false, 32, 32, 16, 4, 2>(
-    const float*, const float*, float*, int, int, int
-);
 
-template __global__ void tiled_batched_matmul_kernel<true, 32, 32, 16, 4, 2>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<false, 64, 32, 16, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<true, 64, 32, 16, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<false, 32, 64, 16, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<true, 32, 64, 16, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<false, 64, 64, 16, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<true, 64, 64, 16, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<false, 64, 64, 8, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<true, 64, 64, 8, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<false, 64, 64, 32, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<true, 64, 64, 32, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<false, 64, 64, 64, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<true, 64, 64, 64, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<false, 64, 64, 16, 4, 4, 2>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<true, 64, 64, 16, 4, 4, 2>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<false, 64, 64, 16, 4, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<true, 64, 64, 16, 4, 4, 4>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<false, 64, 64, 16, 4, 4, 8>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<true, 64, 64, 16, 4, 4, 8>(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<
-    false, 64, 4, 16, 1, 4, GEMM_SPLIT_K, 1, 0
->(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<
-    false, 64, 8, 16, 1, 4, GEMM_SPLIT_K, 1, 0
->(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<
-    false, 64, 16, 16, 1, 4, GEMM_SPLIT_K, 0, 0
->(
-    const float*, const float*, float*, int, int, int
-);
-
-template __global__ void tiled_batched_matmul_kernel<
-    false, 64, 32, 16, 2, 4, GEMM_SPLIT_K, 0, 2
->(
-    const float*, const float*, float*, int, int, int
-);
+#undef INSTANTIATE_GEMM_BOTH
+#undef INSTANTIATE_GEMM
