@@ -128,7 +128,6 @@ void batched_attention_forward(
 
     // Step 3: Apply softmax
     float* softmax_output;
-    CUDA_CHECK(cudaMalloc(&softmax_output, static_cast<size_t>(H) * N * N * sizeof(float)));
     int threadsPerBlock = 256;
     int warpsPerBlock = threadsPerBlock / 32;
     int blocks = (H * N + warpsPerBlock - 1) / warpsPerBlock;
