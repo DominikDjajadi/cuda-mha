@@ -83,20 +83,46 @@ void batched_attention_forward(
 
     // Step 3: Apply softmax
     float* softmax_output;
-    cudaMalloc(&softmax_output, H * N * N * sizeof(float));
     int threadsPerBlock = 256;
     int warpsPerBlock = threadsPerBlock / 32;
     int blocks = (H * N + warpsPerBlock - 1) / warpsPerBlock;
 
+    
+    #ifndef IN_PLACE_SOFTMAX
+    cudaMalloc(&softmax_output, H * N * N * sizeof(float));
+    #else
+    softmax_output = QK;
+    #endif
+    #ifndef HYBRID_SOFTMAX
     batched_softmax_kernel<<<blocks, threadsPerBlock>>>(
         QK, softmax_output, N, H, scale
     );
+    #else
+    if (N < 512 || N > 4096) {
+        online_softmax_kernel<<<blocks, threadsPerBlock>>>(
+            QK, softmax_output, N, H, scale
+        );
+    } else if (N == 512) {
+        register_batched_softmax_kernel<256, 2>
+            <<<H * N, threadsPerBlock>>>(QK, softmax_output, N, H, scale);
+    } else if (N <= 1024) {
+        register_batched_softmax_kernel<256, 4>
+            <<<H * N, threadsPerBlock>>>(QK, softmax_output, N, H, scale);
+    } else if (N <= 2048) {
+        register_batched_softmax_kernel<256, 8>
+            <<<H * N, threadsPerBlock>>>(QK, softmax_output, N, H, scale);
+    } else if (N <= 4096) {
+        register_batched_softmax_kernel<256, 16>
+            <<<H * N, threadsPerBlock>>>(QK, softmax_output, N, H, scale);
+    } 
+    #endif
 
 
     // Step 4: Compute softmax(QK^T)V
     if constexpr(GEMM_SPLIT_K > 1) {
         cudaMemset(output, 0, H * N * K_dim * sizeof(float));
     }
+    
     tiled_batched_matmul_kernel<
         false, 
         GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
@@ -106,6 +132,8 @@ void batched_attention_forward(
     );
 
     // Free temporary memory
-    cudaFree(QK);
+    #ifndef IN_PLACE_SOFTMAX
     cudaFree(softmax_output);
+    #endif
+    cudaFree(QK);
 }
