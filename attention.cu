@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cuda.h>
 #include <cmath>
+#include "cuda_utils.cuh"
 
 #define NUM_THREADS 256
 
@@ -62,7 +63,7 @@ __global__ void scale_kernel(float* A, float scale, int N) {
 void attention_forward(const float* Q, const float* K, const float* V, float* output, int N, int K_dim) {
     // Step 1: Compute QK^T
     float* QK;
-    cudaMalloc(&QK, N * N * sizeof(float));
+    CUDA_CHECK(cudaMalloc(&QK, N * N * sizeof(float)));
     dim3 blockSize(GEMM_TILE_M, GEMM_TILE_N);
     dim3 scoreGrid((N + blockSize.x - 1) / blockSize.x, (N + blockSize.y - 1) / blockSize.y);
     dim3 outGrid((K_dim + blockSize.x - 1) / blockSize.x, (N + blockSize.y - 1) / blockSize.y);
@@ -76,7 +77,7 @@ void attention_forward(const float* Q, const float* K, const float* V, float* ou
 
     // Step 3: Apply softmax
     float* softmax_output;
-    cudaMalloc(&softmax_output, N * N * sizeof(float));
+    CUDA_CHECK(cudaMalloc(&softmax_output, static_cast<size_t>(N) * N * sizeof(float)));
     int threadsPerBlock = 256;
     int warpsPerBlock = threadsPerBlock / 32;
     int blocks = (N + warpsPerBlock - 1) / warpsPerBlock;
@@ -99,7 +100,7 @@ void batched_attention_forward(
 ) {
     // Step 1: Compute QK^T
     float* QK;
-    cudaMalloc(&QK, H * N * N * sizeof(float));
+    CUDA_CHECK(cudaMalloc(&QK, static_cast<size_t>(H) * N * N * sizeof(float)));
     dim3 blockSize((GEMM_TILE_N + GEMM_R_N - 1) / GEMM_R_N, (GEMM_TILE_M + GEMM_R_M - 1) / GEMM_R_M);
     dim3 scoreGrid(
         (N + GEMM_TILE_N - 1) / GEMM_TILE_N,
@@ -127,13 +128,14 @@ void batched_attention_forward(
 
     // Step 3: Apply softmax
     float* softmax_output;
+    CUDA_CHECK(cudaMalloc(&softmax_output, static_cast<size_t>(H) * N * N * sizeof(float)));
     int threadsPerBlock = 256;
     int warpsPerBlock = threadsPerBlock / 32;
     int blocks = (H * N + warpsPerBlock - 1) / warpsPerBlock;
 
     
     #ifndef IN_PLACE_SOFTMAX
-    cudaMalloc(&softmax_output, H * N * N * sizeof(float));
+    CUDA_CHECK(cudaMalloc(&softmax_output, static_cast<size_t>(H) * N * N * sizeof(float)));
     #else
     softmax_output = QK;
     #endif

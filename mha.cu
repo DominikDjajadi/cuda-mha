@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cuda.h>
 #include <cmath>
+#include "cuda_utils.cuh"
 
 /*
 Rearrange [N, D] -> [H, N, D/H]
@@ -49,9 +50,9 @@ void MHA_forward(
     float* Q;
     float* K;
     float* V;
-    cudaMalloc(&Q, N * D * sizeof(float));
-    cudaMalloc(&K, N * D * sizeof(float));
-    cudaMalloc(&V, N * D * sizeof(float));
+    CUDA_CHECK(cudaMalloc(&Q, static_cast<size_t>(N) * D * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&K, static_cast<size_t>(N) * D * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&V, static_cast<size_t>(N) * D * sizeof(float)));
 
     dim3 blockSize((GEMM_TILE_N + GEMM_R_N - 1) / GEMM_R_N, (GEMM_TILE_M + GEMM_R_M - 1) / GEMM_R_M);
 
@@ -63,9 +64,9 @@ void MHA_forward(
     
     if constexpr(GEMM_SPLIT_K > 1) {
         // If we are splitting K, we need to zero out the output before accumulation
-        cudaMemset(Q, 0, N * D * sizeof(float));
-        cudaMemset(K, 0, N * D * sizeof(float));
-        cudaMemset(V, 0, N * D * sizeof(float));
+        cudaMemset(Q, 0, static_cast<size_t>(N) * D * sizeof(float));
+        cudaMemset(K, 0, static_cast<size_t>(N) * D * sizeof(float));
+        cudaMemset(V, 0, static_cast<size_t>(N) * D * sizeof(float));
     }
 
     // Compute Q = X * WQ
@@ -101,9 +102,9 @@ void MHA_forward(
     float* Q_packed;
     float* K_packed;
     float* V_packed;
-    cudaMalloc(&Q_packed, H * N * d_h * sizeof(float));
-    cudaMalloc(&K_packed, H * N * d_h * sizeof(float));
-    cudaMalloc(&V_packed, H * N * d_h * sizeof(float));
+    CUDA_CHECK(cudaMalloc(&Q_packed, static_cast<size_t>(H) * N * d_h * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&K_packed, static_cast<size_t>(H) * N * d_h * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&V_packed, static_cast<size_t>(H) * N * d_h * sizeof(float)));
 
     int numElements = N * D;
     constexpr int PACK_THREADS = 256;
@@ -115,7 +116,7 @@ void MHA_forward(
 
     // Compute attention for each head
     float* output_packed;
-    cudaMalloc(&output_packed, H * N * d_h * sizeof(float));
+    CUDA_CHECK(cudaMalloc(&output_packed, static_cast<size_t>(H) * N * d_h * sizeof(float)));
     
     #ifdef BATCHED_HEADS
         batched_attention_forward(
@@ -136,14 +137,14 @@ void MHA_forward(
 
     // Unpack the output
     float* output_unpacked;
-    cudaMalloc(&output_unpacked, N * D * sizeof(float));
+    CUDA_CHECK(cudaMalloc(&output_unpacked, static_cast<size_t>(N) * D * sizeof(float)));
     unpack<<<numBlocks, PACK_THREADS>>>(output_packed, output_unpacked, N, D, H);
 
     // Compute final output = output_unpacked * WO
 
     if constexpr(GEMM_SPLIT_K > 1) {
         // If we are splitting K, we need to zero out the output before accumulation
-        cudaMemset(output, 0, N * D * sizeof(float));
+        cudaMemset(output, 0, static_cast<size_t>(N) * D * sizeof(float));
     }
 
     tiled_batched_matmul_kernel<
