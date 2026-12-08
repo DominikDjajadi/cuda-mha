@@ -68,7 +68,9 @@ template <
     int TILE_K,
     int R_N = 1,
     int R_M = 1,
-    int SPLIT_K = 1
+    int SPLIT_K = 1,
+    int PAD_A = GEMM_PAD_A,
+    int PAD_B = GEMM_PAD_B
 >
 __global__ void tiled_batched_matmul_kernel(
     const float* A,

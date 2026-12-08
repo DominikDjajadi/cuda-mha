@@ -102,13 +102,15 @@ template <
     int TILE_K,
     int R_N,
     int R_M,
-    int SPLIT_K
+    int SPLIT_K,
+    int PAD_A,
+    int PAD_B
 >
 __global__ void tiled_batched_matmul_kernel(
     const float* A, const float* B, float* C, int numRows, int reducDim, int numCols
 ) {
-    __shared__ float tileA[TILE_M][TILE_K + GEMM_PAD_A];
-    __shared__ float tileB[TILE_K][TILE_N + GEMM_PAD_B];
+    __shared__ float tileA[TILE_M][TILE_K + PAD_A];
+    __shared__ float tileB[TILE_K][TILE_N + PAD_B];
 
     // Calculate the batch index and split index for this block. Note for SPLIT_K = 1, blockIdx.z = batch
     int batch = blockIdx.z / SPLIT_K;
@@ -393,5 +395,29 @@ template __global__ void tiled_batched_matmul_kernel<false, 64, 64, 16, 4, 4, 8>
 );
 
 template __global__ void tiled_batched_matmul_kernel<true, 64, 64, 16, 4, 4, 8>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<
+    false, 64, 4, 16, 1, 4, GEMM_SPLIT_K, 1, 0
+>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<
+    false, 64, 8, 16, 1, 4, GEMM_SPLIT_K, 1, 0
+>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<
+    false, 64, 16, 16, 1, 4, GEMM_SPLIT_K, 0, 0
+>(
+    const float*, const float*, float*, int, int, int
+);
+
+template __global__ void tiled_batched_matmul_kernel<
+    false, 64, 32, 16, 2, 4, GEMM_SPLIT_K, 0, 2
+>(
     const float*, const float*, float*, int, int, int
 );

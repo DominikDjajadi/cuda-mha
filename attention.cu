@@ -8,6 +8,50 @@
 
 #define NUM_THREADS 256
 
+template <
+    int TM,
+    int TN,
+    int TK,
+    int RN,
+    int RM,
+    int SK,
+    int PA = GEMM_PAD_A,
+    int PB = GEMM_PAD_B
+>
+void launch_pv(
+    const float* P,
+    const float* V,
+    float* output,
+    int N,
+    int d_h,
+    int H
+) {
+    dim3 blockSize(
+        TN / RN,
+        TM / RM
+    );
+
+    dim3 outGrid(
+        (d_h + TN - 1) / TN,
+        (N + TM - 1) / TM,
+        H * SK
+    );
+
+    if constexpr (SK > 1) {
+        cudaMemset(
+            output, 0,
+            static_cast<size_t>(H) * N * d_h * sizeof(float)
+        );
+    }
+
+    tiled_batched_matmul_kernel<
+        false, TM, TN, TK,
+        RN, RM, SK, PA, PB
+    ><<<outGrid, blockSize>>>(
+        P, V, output, N, N, d_h
+    );
+}
+
 __global__ void scale_kernel(float* A, float scale, int N) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx < N) {
@@ -119,17 +163,32 @@ void batched_attention_forward(
 
 
     // Step 4: Compute softmax(QK^T)V
-    if constexpr(GEMM_SPLIT_K > 1) {
-        cudaMemset(output, 0, H * N * K_dim * sizeof(float));
+    constexpr int SK = GEMM_SPLIT_K;
+
+    if (K_dim <= 4) {
+        launch_pv<64, 4, 16, 1, 4, SK, 1, 0>(
+            softmax_output, V, output, N, K_dim, H
+        );
+    } else if (K_dim <= 8) {
+        launch_pv<64, 8, 16, 1, 4, SK, 1, 0>(
+            softmax_output, V, output, N, K_dim, H
+        );
+    } else if (K_dim <= 16) {
+        launch_pv<64, 16, 16, 1, 4, SK, 0, 0>(
+            softmax_output, V, output, N, K_dim, H
+        );
+    } else if (K_dim <= 32) {
+        launch_pv<64, 32, 16, 2, 4, SK, 0, 2>(
+            softmax_output, V, output, N, K_dim, H
+        );
+    } else {
+        launch_pv<
+            GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
+            GEMM_R_N, GEMM_R_M, SK
+        >(
+            softmax_output, V, output, N, K_dim, H
+        );
     }
-    
-    tiled_batched_matmul_kernel<
-        false, 
-        GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
-        GEMM_R_N, GEMM_R_M, GEMM_SPLIT_K
-    ><<<outGrid, blockSize>>>(
-        softmax_output, V, output, N, N, K_dim
-    );
 
     // Free temporary memory
     #ifndef IN_PLACE_SOFTMAX
