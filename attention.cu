@@ -122,12 +122,6 @@ void batched_attention_forward(
 
     CUDA_CHECK(cudaGetLastError());
 
-    dim3 outGrid(
-        (K_dim + GEMM_TILE_N - 1) / GEMM_TILE_N,
-        (N + GEMM_TILE_M - 1) / GEMM_TILE_M,
-        H * GEMM_SPLIT_K
-    );
-
     // Step 2: Scale by sqrt(M)
     float scale = 1.0f / sqrtf(static_cast<float>(K_dim));
     // int numElements = H * N * N;

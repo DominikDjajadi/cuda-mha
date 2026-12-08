@@ -10,19 +10,19 @@
 #endif
 
 #ifndef GEMM_TILE_M
-#define GEMM_TILE_M 32
+#define GEMM_TILE_M 64
 #endif
 
 #ifndef GEMM_TILE_N
-#define GEMM_TILE_N 32
+#define GEMM_TILE_N 64
 #endif
 
 #ifndef GEMM_R_N
-#define GEMM_R_N 2
+#define GEMM_R_N 4
 #endif
 
 #ifndef GEMM_R_M
-#define GEMM_R_M 2
+#define GEMM_R_M 4
 #endif
 
 #ifndef GEMM_PAD_A
@@ -30,11 +30,11 @@
 #endif
 
 #ifndef GEMM_PAD_B
-#define GEMM_PAD_B 0
+#define GEMM_PAD_B 2
 #endif
 
 #ifndef GEMM_SPLIT_K
-#define GEMM_SPLIT_K 1
+#define GEMM_SPLIT_K 4
 #endif
 
 #ifndef QK_TILE_M
