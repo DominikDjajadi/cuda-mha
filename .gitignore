@@ -6,5 +6,6 @@ build/
 *.pt
 *.npy
 *.npz
+*.zip
 gpu_check
 experiments/

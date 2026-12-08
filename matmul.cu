@@ -83,6 +83,37 @@ __global__ void batched_matmul_transpose_kernel(
 }
 
 
+// Helper function to vectorize loading data
+template <int R>
+__device__ __forceinline__ void load_registers(
+    const float* src, float (&dst)[R]
+) {
+    if constexpr (R % 4 == 0) {
+        #pragma unroll
+        for (int r = 0; r < R; r += 4) {
+            float4 v = *reinterpret_cast<const float4*>(src + r);
+
+            dst[r]     = v.x;
+            dst[r + 1] = v.y;
+            dst[r + 2] = v.z;
+            dst[r + 3] = v.w;
+        }
+    } else if constexpr (R % 2 == 0) {
+        #pragma unroll
+        for (int r = 0; r < R; r += 2) {
+            float2 v = *reinterpret_cast<const float2*>(src + r);
+
+            dst[r]     = v.x;
+            dst[r + 1] = v.y;
+        }
+    } else {
+        #pragma unroll
+        for (int r = 0; r < R; ++r) {
+            dst[r] = src[r];
+        }
+    }
+}
+
 /*
 Templating, where:
 
@@ -109,9 +140,20 @@ template <
 __global__ void tiled_batched_matmul_kernel(
     const float* A, const float* B, float* C, int numRows, int reducDim, int numCols
 ) {
+    // Shared memory must be aligned to 16 bytes for float4 loads/stores
+    constexpr int ALIGNED_A =
+        ((TILE_M + PAD_A + 3) / 4) * 4;
+
+    constexpr int STRIDE_A =
+        ALIGNED_A + (ALIGNED_A % 32 == 0 ? 4 : 0);
+    constexpr int STRIDE_B = ((TILE_N + PAD_B + 3) / 4) * 4;
+
     // Shared memory for tiles of A and B
-    __shared__ float tileA[TILE_M][TILE_K + PAD_A];
-    __shared__ float tileB[TILE_K][TILE_N + PAD_B];
+    __shared__ __align__(16)
+    float tileA[TILE_K][STRIDE_A];
+
+    __shared__ __align__(16)
+    float tileB[TILE_K][STRIDE_B];
 
     // Calculate the batch index and split index for this block. Note for SPLIT_K = 1, blockIdx.z = batch
     int batch = blockIdx.z / SPLIT_K;
@@ -150,10 +192,14 @@ __global__ void tiled_batched_matmul_kernel(
     //Cooperatively load A
     for (int r = 0; r < R_M; ++r) {
         for (int reduc = 0; reduc < numReducsX; ++reduc) {
+
             int k_loc = reduc * blockX + threadIdx.x;
             int r_loc = r * blockY + threadIdx.y;
+            int r_phys = threadIdx.y * R_M + r;
+
             int aRow = row + blockY * r;
             int aCol = t_start * TILE_K + k_loc;
+
             if (k_loc >= TILE_K) {
                 continue;
             }
@@ -161,9 +207,9 @@ __global__ void tiled_batched_matmul_kernel(
                 continue;
             }
             if (aRow < numRows && aCol < reducDim) {
-                tileA[r_loc][k_loc] = A[batch * numRows * reducDim + aRow * reducDim + aCol];
+                tileA[k_loc][r_phys] = A[batch * numRows * reducDim + aRow * reducDim + aCol];
             } else {
-                tileA[r_loc][k_loc] = 0.0f;
+                tileA[k_loc][r_phys] = 0.0f;
             }
         }
     }
@@ -175,6 +221,8 @@ __global__ void tiled_batched_matmul_kernel(
             for (int reduc = 0; reduc < numReducsX; ++reduc) {
                 int k_loc = reduc * blockX + threadIdx.x;
                 int n_loc = c * blockY + threadIdx.y;
+                int n_phys = (n_loc % blockX) * R_N + n_loc / blockX;
+
                 int bRow = blockIdx.x * TILE_N + n_loc;
                 int bCol = t_start * TILE_K + k_loc;
 
@@ -186,10 +234,10 @@ __global__ void tiled_batched_matmul_kernel(
                 }
 
                 if (bRow < numCols && bCol < reducDim) {
-                    tileB[k_loc][n_loc] =
+                    tileB[k_loc][n_phys] =
                         B[batch * numCols * reducDim + bRow * reducDim + bCol];
                 } else {
-                    tileB[k_loc][n_loc] = 0.0f;
+                    tileB[k_loc][n_phys] = 0.0f;
                 }
             }
         }
@@ -199,6 +247,8 @@ __global__ void tiled_batched_matmul_kernel(
             for (int c = 0; c < R_N; ++c) {
                 int k_loc = reduc * blockY + threadIdx.y;
                 int n_loc = c * blockX + threadIdx.x;
+                int n_phys = threadIdx.x * R_N + c;
+            
                 int bRow = t_start * TILE_K + k_loc;
                 int bCol = col + blockX * c;
 
@@ -210,9 +260,9 @@ __global__ void tiled_batched_matmul_kernel(
                 }
 
                 if (bRow < reducDim && bCol < numCols) {
-                    tileB[k_loc][n_loc] = B[batch * reducDim * numCols + bRow * numCols + bCol];
+                    tileB[k_loc][n_phys] = B[batch * reducDim * numCols + bRow * numCols + bCol];
                 } else {
-                    tileB[k_loc][n_loc] = 0.0f;
+                    tileB[k_loc][n_phys] = 0.0f;
                 }
             }
         }
@@ -289,34 +339,29 @@ __global__ void tiled_batched_matmul_kernel(
         }
 
         for (int i = 0; i < TILE_K; ++i) {
-            float aReg[R_M] = {0.0f};
-            float bReg[R_N] = {0.0f};
+            float aReg[R_M];
+            float bReg[R_N];
+
+            load_registers<R_M>(
+                &tileA[i][threadIdx.y * R_M], aReg
+            );
+
+            load_registers<R_N>(
+                &tileB[i][threadIdx.x * R_N], bReg
+            );
 
             #pragma unroll
             for (int r = 0; r < R_M; ++r) {
-                if (row + r * blockY < numRows) {
-                    aReg[r] = tileA[threadIdx.y + r * blockY][i];
-                }
-            }
-
-            #pragma unroll
-            for (int r = 0; r < R_N; ++r) {
-                if (col + r * blockX < numCols) {
-                    bReg[r] = tileB[i][threadIdx.x + r * blockX];
-                }
-            }
-
-            #pragma unroll
-            for (int i = 0; i < R_M; ++i) {
                 #pragma unroll
-                for (int j = 0; j < R_N; ++j) {
-                    sum[j][i] += aReg[i] * bReg[j];
+                for (int c = 0; c < R_N; ++c) {
+                    sum[c][r] += aReg[r] * bReg[c];
                 }
             }
         }
 
         __syncthreads();
 
+        // Prefetched registers -> shared 
         if (t + 1 < t_end) {
             // Load nextA into shared memory
             #pragma unroll
@@ -324,10 +369,10 @@ __global__ void tiled_batched_matmul_kernel(
                 #pragma unroll
                 for (int c = 0; c < numReducsX; ++c) {
                     int k_loc = c * blockX + threadIdx.x;
+                    int n_phys = threadIdx.y * R_M + r;
 
                     if (k_loc < TILE_K) {
-                        tileA[threadIdx.y + r * blockY][k_loc]
-                            = nextA[r][c];
+                        tileA[k_loc][n_phys] = nextA[r][c];
                     }
                 }
             }
@@ -340,8 +385,10 @@ __global__ void tiled_batched_matmul_kernel(
                         int k_loc = r * blockX + threadIdx.x;
                         int n_loc = c * blockY + threadIdx.y;
 
+                        int n_phys = (n_loc % blockX) * R_N + n_loc / blockX;
+
                         if (k_loc < TILE_K && n_loc < TILE_N) {
-                            tileB[k_loc][n_loc] = nextB[c][r];
+                            tileB[k_loc][n_phys] = nextB[c][r];
                         }
                     }
                 }
@@ -351,10 +398,11 @@ __global__ void tiled_batched_matmul_kernel(
                     #pragma unroll
                     for (int c = 0; c < R_N; ++c) {
                         int k_loc = r * blockY + threadIdx.y;
-                        int n_loc = c * blockX + threadIdx.x;
+                        int n_loc = c * blockX + threadIdx.x;   
+                        int n_phys = (n_loc % blockX) * R_N + c;
 
                         if (k_loc < TILE_K && n_loc < TILE_N) {
-                            tileB[k_loc][n_loc] = nextB[c][r];
+                            tileB[k_loc][n_phys] = nextB[c][r];
                         }
                     }
                 }
@@ -447,6 +495,19 @@ INSTANTIATE_GEMM(true, 64, 64, 32, 4, 8, 1, 16, 2)
 INSTANTIATE_GEMM(true, 64, 64, 16, 8, 8, 1, 8, 4)
 INSTANTIATE_GEMM(true, 64, 64, 32, 8, 8, 1, 8, 4)
 
+
+// Large-D projection GEMM experiments
+// TRANSPOSE_B, TM, TN, TK, RN, RM, SK, PA, PB
+
+// 64x64 output tiles, varying register blocking
+INSTANTIATE_GEMM(false, 64, 64, 16, 8, 4, GEMM_SPLIT_K, 0, 2)
+INSTANTIATE_GEMM(false, 64, 64, 16, 4, 8, GEMM_SPLIT_K, 0, 2)
+INSTANTIATE_GEMM(false, 64, 64, 16, 8, 8, GEMM_SPLIT_K, 0, 2)
+
+// Larger output tiles
+INSTANTIATE_GEMM(false, 128, 64, 16, 4, 8, GEMM_SPLIT_K, 0, 2)
+INSTANTIATE_GEMM(false, 128, 64, 16, 8, 8, GEMM_SPLIT_K, 0, 2)
+INSTANTIATE_GEMM(false, 64, 128, 16, 8, 8, GEMM_SPLIT_K, 0, 2)
 
 #undef INSTANTIATE_GEMM_BOTH
 #undef INSTANTIATE_GEMM
