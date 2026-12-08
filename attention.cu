@@ -96,11 +96,10 @@ void attention_forward(const float* Q, const float* K, const float* V, float* ou
 //Makes use of the batched matmul and softmax kernels to compute attention for multiple heads in parallel
 void batched_attention_forward(
     const float* Q, const float* K, const float* V,
-    float* output, int N, int K_dim, int H
+    float* output, int N, int K_dim, int H,
+    float* QK, float* softmax_output
 ) {
     // Step 1: Compute QK^T
-    float* QK;
-    CUDA_CHECK(cudaMalloc(&QK, static_cast<size_t>(H) * N * N * sizeof(float)));
     dim3 scoreBlockSize(
         QK_TILE_N / QK_R_N,
         QK_TILE_M / QK_R_M
@@ -136,15 +135,12 @@ void batched_attention_forward(
     // scale_kernel<<<numBlocks, NUM_THREADS>>>(QK, scale, numElements);
 
     // Step 3: Apply softmax
-    float* softmax_output;
     int threadsPerBlock = 256;
     int warpsPerBlock = threadsPerBlock / 32;
     int blocks = (H * N + warpsPerBlock - 1) / warpsPerBlock;
 
     
-    #ifndef IN_PLACE_SOFTMAX
-    CUDA_CHECK(cudaMalloc(&softmax_output, static_cast<size_t>(H) * N * N * sizeof(float)));
-    #else
+    #ifdef IN_PLACE_SOFTMAX
     softmax_output = QK;
     #endif
     #ifndef HYBRID_SOFTMAX
@@ -199,10 +195,4 @@ void batched_attention_forward(
             softmax_output, V, output, N, K_dim, H
         );
     }
-
-    // Free temporary memory
-    #ifndef IN_PLACE_SOFTMAX
-    cudaFree(softmax_output);
-    #endif
-    cudaFree(QK);
 }

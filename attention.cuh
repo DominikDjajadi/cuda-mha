@@ -13,5 +13,6 @@ void attention_forward(
 
 void batched_attention_forward(
     const float* Q, const float* K, const float* V, 
-    float* output, int N, int K_dim, int H
+    float* output, int N, int K_dim, int H,
+    float* QK, float* softmax_output
 );
