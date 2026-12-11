@@ -119,9 +119,11 @@ Templating, where:
 
 TRANSPOSE_B means whether we calculate AB or AB^T
 
-Note: For OUR PROGRAM's sake, we assume that blockDim.x = TILE_N / R_N, where
-R_N is the register tile dimension (To be implemented).
-This allows us to simplify (TILE_K + blockDim.x - 1) into a compile-time constant. Yes this took me 3 hours to figure out.
+// The launch configuration must satisfy:
+// blockDim.x = TILE_N / R_N
+// blockDim.y = TILE_M / R_M
+// This allows the cooperative loading loop bounds
+// to be computed at compile time.
 
 Also note: A is M * K, B is K * N, C is M * N
 Therefore, M is numRows, K is reducDim, N is numCols
@@ -433,100 +435,25 @@ __global__ void tiled_batched_matmul_kernel(
     }
 }    
 
-#define INSTANTIATE_GEMM(...)                               \
-    template __global__ void tiled_batched_matmul_kernel<   \
-        __VA_ARGS__                                         \
+#define INSTANTIATE_GEMM(...)                              \
+    template __global__ void tiled_batched_matmul_kernel<  \
+        __VA_ARGS__                                        \
     >(const float*, const float*, float*, int, int, int);
-
-#define INSTANTIATE_GEMM_BOTH(...) \
-    INSTANTIATE_GEMM(false, __VA_ARGS__) \
-    INSTANTIATE_GEMM(true, __VA_ARGS__)
 
 // Parameter order:
 // TRANSPOSE_B, TM, TN, TK, RN, RM, SK, PA, PB
 
-// Basic tiled GEMM
-INSTANTIATE_GEMM_BOTH(16, 16, 16)
-INSTANTIATE_GEMM_BOTH(16, 16, 32)
-INSTANTIATE_GEMM_BOTH(32, 32, 16)
+// Linear projections
+INSTANTIATE_GEMM(false, 64, 64, 16, 4, 8, GEMM_SPLIT_K, 0, 2)
 
-// Register blocking
-INSTANTIATE_GEMM_BOTH(32, 32, 16, 2, 2)
-INSTANTIATE_GEMM_BOTH(16, 16, 16, 2, 2)
-INSTANTIATE_GEMM_BOTH(32, 32, 16, 4, 4)
-INSTANTIATE_GEMM_BOTH(32, 32, 16, 2, 4)
-INSTANTIATE_GEMM_BOTH(32, 32, 16, 4, 2)
-
-// Output tile dimensions
-INSTANTIATE_GEMM_BOTH(64, 32, 16, 4, 4)
-INSTANTIATE_GEMM_BOTH(32, 64, 16, 4, 4)
-
-// Reduction tile dimensions
-INSTANTIATE_GEMM_BOTH(64, 64,  8, 4, 4)
-INSTANTIATE_GEMM_BOTH(64, 64, 16, 4, 4)
-INSTANTIATE_GEMM_BOTH(64, 64, 32, 4, 4)
-INSTANTIATE_GEMM_BOTH(64, 64, 64, 4, 4)
-
-// Split-K
-INSTANTIATE_GEMM_BOTH(64, 64, 16, 4, 4, 2)
-INSTANTIATE_GEMM_BOTH(64, 64, 16, 4, 4, 4)
-INSTANTIATE_GEMM_BOTH(64, 64, 16, 4, 4, 8)
+// Attention score computation (QK^T)
+INSTANTIATE_GEMM(true, 64, 64, 16, 4, 4, 1, 0, 2)
 
 // Adaptive PV configurations
 INSTANTIATE_GEMM(false, 64,  4, 16, 1, 4, GEMM_SPLIT_K, 1, 0)
 INSTANTIATE_GEMM(false, 64,  8, 16, 1, 4, GEMM_SPLIT_K, 1, 0)
 INSTANTIATE_GEMM(false, 64, 16, 16, 1, 4, GEMM_SPLIT_K, 0, 0)
 INSTANTIATE_GEMM(false, 64, 32, 16, 2, 4, GEMM_SPLIT_K, 0, 2)
-
-// QK register blocking experiments
-
-// RM=4, RN=4
-INSTANTIATE_GEMM(true, 64, 64, 32, 4, 4, 1, 16, 2)
-
-// RM=4, RN=8
-INSTANTIATE_GEMM(true, 64, 64, 16, 8, 4, 1, 8, 4)
-INSTANTIATE_GEMM(true, 64, 64, 32, 8, 4, 1, 8, 4)
-
-// RM=8, RN=4
-INSTANTIATE_GEMM(true, 64, 64, 16, 4, 8, 1, 0, 2)
-INSTANTIATE_GEMM(true, 64, 64, 32, 4, 8, 1, 16, 2)
-
-// RM=8, RN=8
-INSTANTIATE_GEMM(true, 64, 64, 16, 8, 8, 1, 8, 4)
-INSTANTIATE_GEMM(true, 64, 64, 32, 8, 8, 1, 8, 4)
-
-
-// Large-D projection GEMM experiments
-// TRANSPOSE_B, TM, TN, TK, RN, RM, SK, PA, PB
-
-// 64x64 output tiles, varying register blocking
-INSTANTIATE_GEMM(false, 64, 64, 16, 8, 4, GEMM_SPLIT_K, 0, 2)
-INSTANTIATE_GEMM(false, 64, 64, 16, 4, 8, GEMM_SPLIT_K, 0, 2)
-INSTANTIATE_GEMM(false, 64, 64, 16, 8, 8, GEMM_SPLIT_K, 0, 2)
-
-// Larger output tiles
-INSTANTIATE_GEMM(false, 128, 64, 16, 4, 8, GEMM_SPLIT_K, 0, 2)
-INSTANTIATE_GEMM(false, 128, 64, 16, 8, 8, GEMM_SPLIT_K, 0, 2)
-INSTANTIATE_GEMM(false, 64, 128, 16, 8, 8, GEMM_SPLIT_K, 0, 2)
-
-
-/* FINAL  SUBMISSIONS
-
-// Standard projection and wide PV
 INSTANTIATE_GEMM(false, 64, 64, 16, 4, 4, GEMM_SPLIT_K, 0, 2)
 
-// Large-D projection
-INSTANTIATE_GEMM(false, 64, 64, 16, 4, 8, GEMM_SPLIT_K, 0, 2)
-
-// QK^T
-INSTANTIATE_GEMM(true, 64, 64, 16, 4, 4, 1, 0, 2)
-
-// Adaptive PV
-INSTANTIATE_GEMM(false, 64,  4, 16, 1, 4, GEMM_SPLIT_K, 1, 0)
-INSTANTIATE_GEMM(false, 64,  8, 16, 1, 4, GEMM_SPLIT_K, 1, 0)
-INSTANTIATE_GEMM(false, 64, 16, 16, 1, 4, GEMM_SPLIT_K, 0, 0)
-INSTANTIATE_GEMM(false, 64, 32, 16, 2, 4, GEMM_SPLIT_K, 0, 2)
-*/
-
-#undef INSTANTIATE_GEMM_BOTH
 #undef INSTANTIATE_GEMM

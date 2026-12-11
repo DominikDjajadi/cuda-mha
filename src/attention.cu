@@ -122,11 +122,8 @@ void batched_attention_forward(
 
     CUDA_CHECK(cudaGetLastError());
 
-    // Step 2: Scale by sqrt(M)
+    // Step 2: Fuse attention scaling into the softmax kernel.
     float scale = 1.0f / sqrtf(static_cast<float>(K_dim));
-    // int numElements = H * N * N;
-    // int numBlocks = (numElements + NUM_THREADS - 1) / NUM_THREADS;
-    // scale_kernel<<<numBlocks, NUM_THREADS>>>(QK, scale, numElements);
 
     // Step 3: Apply softmax
     int threadsPerBlock = 256;
@@ -182,10 +179,7 @@ void batched_attention_forward(
             softmax_output, V, output, N, K_dim, H
         );
     } else {
-        launch_pv<
-            GEMM_TILE_M, GEMM_TILE_N, GEMM_TILE_K,
-            GEMM_R_N, GEMM_R_M, SK
-        >(
+        launch_pv<64, 64, 16, 4, 4, SK, 0, 2>(
             softmax_output, V, output, N, K_dim, H
         );
     }

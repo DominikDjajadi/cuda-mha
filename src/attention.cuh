@@ -1,3 +1,4 @@
+#pragma once
 #include "matmul.cuh"
 #include "softmax.cuh"
 #include <cstdio>

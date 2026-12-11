@@ -187,26 +187,14 @@ void MHA_forward(
     pack<<<numBlocks, PACK_THREADS>>>(K, K_packed, N, D, H);
     pack<<<numBlocks, PACK_THREADS>>>(V, V_packed, N, D, H);
 
-    // Compute attention for each head
+    // Compute attention across all heads in parallel.
     float* output_packed = ws.headOut;
-    
-    //#ifdef BATCHED_HEADS
+
     batched_attention_forward(
         Q_packed, K_packed, V_packed,
         output_packed, N, d_h, H,
         ws.scores, ws.probs
     );
-    // #else
-    //     for (int h = 0; h < H; ++h) {
-    //         attention_forward(
-    //             Q_packed + h * N * d_h,
-    //             K_packed + h * N * d_h,
-    //             V_packed + h * N * d_h,
-    //             output_packed + h * N * d_h,
-    //             N, d_h
-    //         );
-    //     }
-    // #endif
 
     // Unpack the output
     float* output_unpacked = ws.concat;

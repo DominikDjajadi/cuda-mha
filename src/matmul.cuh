@@ -22,7 +22,7 @@
 #endif
 
 #ifndef GEMM_R_M
-#define GEMM_R_M 4
+#define GEMM_R_M 8
 #endif
 
 #ifndef GEMM_PAD_A
